@@ -1696,6 +1696,91 @@
     .sp-wave i{animation:none}
   }
 
+  /* ============================================================
+     PHONE FIXES — labelled Ambient + Search, 44px tap targets,
+     ±10s in the mini-player, nothing hidden behind the player.
+     ============================================================ */
+  /* search entry point that replaces the header search field
+     wherever that field is hidden (narrow screens) */
+  .top-search-btn{display:none;align-items:center;gap:.5rem;flex:0 0 auto;
+    min-height:44px;padding:.6rem 1.1rem;border-radius:999px;cursor:pointer;
+    border:1px solid var(--glass-line);background:var(--glass);color:var(--ink);
+    font-family:inherit;font-weight:800;font-size:.9rem;
+    backdrop-filter:blur(18px) saturate(165%);-webkit-backdrop-filter:blur(18px) saturate(165%);
+    box-shadow:var(--glass-inset),0 12px 26px rgba(62,64,140,.14)}
+  .top-search-btn svg{width:18px;height:18px;fill:none;stroke:#c9b8ff;
+    stroke-width:2.2;stroke-linecap:round;flex:0 0 auto}
+  .top-search-btn:active{transform:scale(.97)}
+  .top-search-btn:focus-visible{outline:3px solid rgba(196,181,253,.75);outline-offset:3px}
+  @media (max-width:1240px){.top-search-btn{display:inline-flex}}
+
+  @media (max-width:760px){
+    /* header: brand row, then Ambient + Search as two labelled
+       pills, then the tab nav — nothing icon-only, nothing lost */
+    .topbar{row-gap:.6rem}
+    .top-right{order:2;flex:1 1 100%;margin-left:0;gap:.6rem}
+    .ambient-btn{flex:1 1 0;justify-content:center;min-height:44px}
+    .ambient-btn .ambient-btn-label{display:inline}
+    .top-search-btn{flex:1 1 0;justify-content:center}
+    .avatar{width:44px;height:44px}
+    .nav a{min-height:44px}
+
+    /* every small tap target grows to at least 44px */
+    .fav-link{width:44px;height:44px}
+    .view-all,.pill-btn,.mood-entry,.ambient-off,.sleep-cancel,
+    .sp-add-btn,.restore-btn,.sp-add,.sleep-chip{min-height:44px}
+    .viz-switch{max-width:100%}
+    .viz-switch button{min-height:44px;padding:.55rem .45rem;min-width:0}
+    .ambient-close,.sleep-close,.sp-close,.sp-play{width:44px;height:44px}
+    .search-clear{width:44px;height:44px}
+    .brand{min-height:44px}
+    .track .tt{min-height:44px;display:flex;flex-direction:column;justify-content:center}
+    .track .play-dot,.track .heart,.sp-remove{width:44px;height:44px}
+    .track .heart svg{width:18px;height:18px}
+    .track .play-dot svg{width:15px;height:15px}
+    .sp-remove.confirm{width:auto;min-height:44px;padding:0 .85rem}
+    .bar-btn{width:44px;height:44px}
+    .bar-btn.main{width:56px;height:56px}
+    /* Back/Forward 10 seconds live in the phone mini-player too */
+    .bar-skip{display:grid}
+    .progress{height:44px}
+    .controls{gap:.35rem}
+    .controls .ctl{width:44px;height:44px}
+    .controls .ctl.main{width:64px;height:64px}
+    .controls .ctl.main svg{width:29px;height:29px}
+    /* Ambient panel floats clear of the taller phone player */
+    .ambient-panel{
+      bottom:calc(var(--mini-clear,196px) + 12px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+      max-height:min(72dvh,calc(100dvh - var(--mini-clear,196px) - 84px))}
+  }
+
+  @media (max-width:560px){
+    /* Home controls: transport row (Prev · Back 10 · Play ·
+       Forward 10 · Next), then shuffle / repeat / sleep beneath,
+       every button a full 44px and Play still the big one */
+    .controls{flex-wrap:wrap;row-gap:.3rem}
+    .controls #prevBtn{order:1}
+    .controls #back10Btn{order:2}
+    .controls #playBtn{order:3}
+    .controls #fwd10Btn{order:4}
+    .controls #nextBtn{order:5}
+    .controls::after{content:"";order:6;flex:1 1 100%;height:0}
+    .controls #reshuffleBtn{order:7}
+    .controls #repeatBtn{order:8}
+    .controls #sleepBtn{order:9}
+    /* give track titles room beside their 44px buttons */
+    section.block{padding-left:.6rem;padding-right:.6rem}
+    .wrap{padding-left:.85rem;padding-right:.85rem}
+    .page-panel{padding-left:.8rem;padding-right:.8rem}
+    .track{gap:.4rem;padding:.55rem .5rem}
+  }
+  @media (max-width:430px){
+    .ambient-btn{padding:.6rem .8rem}
+    .ambient-btn .ambient-btn-label{display:inline}
+    .nav a{padding:.5rem .42rem;font-size:.78rem;min-height:44px}
+  }
+  @media (prefers-reduced-motion:reduce){.top-search-btn{transition:none}}
+
 </style>
 </head>
 <body>
@@ -1757,6 +1842,11 @@
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
       <input id="navSearchInput" type="search" placeholder="Search songs…" aria-label="Search songs" />
     </form>
+    <button class="top-search-btn" id="topSearchBtn" type="button"
+      aria-label="Search songs in the Playlist" title="Search songs">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+      <span>Search</span>
+    </button>
     <a class="avatar" href="#about" data-tab-link="about" aria-label="About Shubham's radio">S</a>
   </div>
 </header>
@@ -5627,9 +5717,15 @@ var MINI_CSS = `
       transform .45s cubic-bezier(.22,1,.36,1), opacity .35s ease,
       visibility 0s linear 0s;
   }
-  body{padding-bottom:calc(172px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+  /* --mini-clear is measured from the real player height in JS
+     (player + its bottom offset + breathing room), so scrolling
+     content always clears the fixed mini-player on every tab */
+  body{padding-bottom:calc(var(--mini-clear,172px) + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
     transition:padding-bottom .45s cubic-bezier(.22,1,.36,1)}
-  .sleep-chip{bottom:calc(152px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+  html{scroll-padding-bottom:calc(var(--mini-clear,172px) + 16px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+  .sleep-chip{bottom:calc(var(--mini-clear,172px) + 10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+  /* toasts (e.g. "Removed …") sit above the player, never on it */
+  .toast{bottom:calc(var(--mini-clear,172px) + 14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
 
   /* ---------- mini-player rests off Home, glides in elsewhere ---------- */
   body.mini-off-home{
@@ -5704,7 +5800,7 @@ var MINI_CSS = `
   @keyframes npFade{from{opacity:0}to{opacity:1}}
   @keyframes npIn{from{opacity:0;transform:translateY(26px) scale(.97)}
     to{opacity:1;transform:translateY(0) scale(1)}}
-  .np-close{position:absolute;top:.8rem;right:.8rem;width:40px;height:40px;border-radius:50%;
+  .np-close{position:absolute;top:.8rem;right:.8rem;width:44px;height:44px;border-radius:50%;
     border:1px solid rgba(216,204,255,.3);background:rgba(226,232,255,.08);color:#e6eaff;
     display:grid;place-items:center;cursor:pointer}
   .np-close svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.4;
@@ -5720,9 +5816,9 @@ var MINI_CSS = `
     font-size:1.45rem;line-height:1.25}
   .np-artist{margin:.35rem 0 0;color:#c2cae8;font-weight:600}
   .np-progress-row{display:flex;align-items:center;gap:.7rem;margin-top:1.3rem}
-  .np-controls{display:flex;align-items:center;justify-content:center;gap:.45rem;margin-top:1.1rem}
+  .np-controls{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.45rem;margin-top:1.1rem}
   .np-volume-row{display:flex;align-items:center;gap:.7rem;margin-top:1.15rem;padding:0 .4rem}
-  .np-volume-btn{width:38px;height:38px;border-radius:50%;border:0;background:none;color:#c2cae8;
+  .np-volume-btn{width:44px;height:44px;border-radius:50%;border:0;background:none;color:#c2cae8;
     display:grid;place-items:center;cursor:pointer;padding:0;flex:0 0 auto;
     transition:transform .2s cubic-bezier(.34,1.3,.64,1),color .2s ease}
   .np-volume-btn:hover{color:#fff;transform:scale(1.1)}
@@ -5758,12 +5854,24 @@ var MINI_CSS = `
   @media (hover:none){.np-btn:hover{transform:none}}
 
   @media (max-width:760px){
-    body{padding-bottom:calc(164px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
-    .sleep-chip{bottom:calc(144px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
-    .bottom-bar{gap:.6rem;border-radius:26px;padding:.55rem .8rem .45rem .55rem}
-    /* essential controls only: keep Favourite, drop the tab shortcuts */
-    .bar-right{display:flex}
+    body{padding-bottom:calc(var(--mini-clear,196px) + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+    .sleep-chip{bottom:calc(var(--mini-clear,196px) + 10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+    .toast{bottom:calc(var(--mini-clear,196px) + 14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+    /* phone player: artwork + title + heart on the first row,
+       the full transport (Prev · Back 10 · Play · Forward 10 ·
+       Next) centred beneath, then the seek bar — every target
+       at least 44px and Play still clearly the big button.
+       Tapping the artwork or title opens Now Playing. */
+    .bottom-bar{gap:.55rem;row-gap:.2rem;border-radius:26px;padding:.5rem .7rem .35rem .6rem}
+    .bar-thumb{width:46px;height:46px;border-radius:13px}
+    .bar-text{flex:1 1 auto;min-height:44px;display:flex;flex-direction:column;justify-content:center}
+    .bar-right{display:flex;order:4}
     .bar-right a,.bar-right #barSleep{display:none}
+    .bar-controls{order:5;flex:1 1 100%;justify-content:center;gap:.45rem}
+    .bar-btn{width:44px;height:44px}
+    .bar-btn.main{width:56px;height:56px}
+    .bar-progress-row{padding:0 .3rem}
+    .bar-range,.np-range{height:44px}
     .bar-time{font-size:.72rem;min-width:2.2em}
     .np-sheet{padding:1rem 1.1rem 1.3rem;border-radius:28px}
     .np-controls{gap:.3rem}
@@ -5863,6 +5971,20 @@ function initMiniPlayer(opts) {
   row.className = "bar-progress-row";
   row.innerHTML = '<span class="bar-time" data-bar-pos>0:00</span>' + '<input class="bar-range" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek" />' + '<span class="bar-time" data-bar-dur>0:00</span>';
   bar.appendChild(row);
+  /* keep scrolling content clear of the fixed player: measure the
+     real bar (it grows on phones and with long artist credits)
+     and publish player + bottom offset + breathing room */
+  const syncClearance = () => {
+    const h = bar.offsetHeight;
+    if (h)
+      document.documentElement.style.setProperty("--mini-clear", `${h + 38}px`);
+  };
+  syncClearance();
+  requestAnimationFrame(syncClearance);
+  if (window.ResizeObserver)
+    new ResizeObserver(syncClearance).observe(bar);
+  window.addEventListener("resize", syncClearance);
+  window.addEventListener("orientationchange", syncClearance);
   const barRange = row.querySelector(".bar-range");
   const barPos = row.querySelector("[data-bar-pos]");
   const barDur = row.querySelector("[data-bar-dur]");
@@ -6211,6 +6333,22 @@ initMiniPlayer({
       ? "https://i.ytimg.com/vi/" + track[5] + "/hqdefault.jpg" : null;
 ''  }
 });
+})();
+</script>
+<script>
+/* Phone/narrow header Search pill: jump to the Playlist tab and
+   put the cursor straight into its search field. */
+(function(){
+  var btn=document.getElementById("topSearchBtn");
+  if(!btn) return;
+  btn.addEventListener("click",function(){
+    if(window.showTab) window.showTab("playlist");
+    var input=document.getElementById("search");
+    if(input) setTimeout(function(){
+      try{ input.focus({preventScroll:true}); }catch(e){ input.focus(); }
+      input.scrollIntoView({block:"center"});
+    },80);
+  });
 })();
 </script>
 </body>
