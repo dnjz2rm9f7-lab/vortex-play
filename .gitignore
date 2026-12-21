@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Build outputs (this project has no build step today; keep these ignored if one is added)
+dist/
+build/
+out/
+.next/
+.nuxt/
+
+# Vercel
+.vercel/
+
+# Environment & secrets — this project uses none, but never commit them if added
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+secrets/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs & temp
+*.log
+npm-debug.log*
+*.tmp
+tmp/
