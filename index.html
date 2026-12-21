@@ -342,6 +342,19 @@
   .track .tt span{display:block;color:var(--muted);font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:.1rem}
   .track .dur{color:var(--faint);font-size:.85rem;font-weight:600;font-variant-numeric:tabular-nums}
   .empty{text-align:center;color:var(--muted);padding:2rem 0;font-weight:600}
+  /* performance only, no visual change: off-screen song rows skip
+     layout/paint until they near the viewport, and the chunked
+     lists' "Show all" pill reuses the existing pill-button style */
+  .track{content-visibility:auto;contain-intrinsic-block-size:auto 64px}
+  .pill-btn.show-all-btn{display:flex;width:fit-content;min-height:44px;
+    align-items:center;justify-content:center;margin:.9rem auto .2rem}
+  .mood-tracks .pill-btn.show-all-btn,.recent-tracks .pill-btn.show-all-btn{
+    grid-column:1/-1;justify-self:center;margin:.35rem auto .1rem}
+  /* while the page/app is hidden, every CSS animation (twinkling
+     stars, Melancholy rain, drifting motes) holds its exact frame
+     and resumes where it left off when visible again */
+  body.page-hidden *,body.page-hidden *::before,body.page-hidden *::after{
+    animation-play-state:paused!important}
 
   .faq details{margin-bottom:.7rem;border-radius:24px;overflow:hidden;
     background:rgba(255,255,255,.5);border:1px solid rgba(255,255,255,.7);
@@ -1850,6 +1863,57 @@
   }
   @media (prefers-reduced-motion:reduce){.top-search-btn{transition:none}}
 
+
+  /* ============================================================
+     PREMIUM-SMOOTH FEEL — same look, lighter touch.
+     Nothing visual is reduced: ambient, rain, leaves, stars,
+     blur and glass are untouched. Only motion timing, press
+     feedback and scroll behaviour get lighter: tab panels
+     glide in on transform/opacity only, buttons answer in
+     the same tap, and touch devices don't pay for hover
+     paint that only a mouse can use.
+     ============================================================ */
+  /* momentum scrolling in every inner scroller, no scroll chaining */
+  .ambient-list,.sp-sheet,.sleep-popup,.np-sheet,.ambient-panel{
+    -webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  /* taps land instantly: no double-tap zoom wait, no text
+     selection or callout stealing the press */
+  button,.nav a,.track,.mood,.mood-card,.view-all,.mood-entry,.bar-text{
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  /* tab panels: a short, light glide (transform + opacity only).
+     will-change is lent only while a panel is entering (JS adds
+     .tab-enter, then takes it away) so no layer is kept alive. */
+  .tab-panel{animation:panelIn .34s cubic-bezier(.22,1,.36,1) both}
+  @keyframes panelIn{from{opacity:0;transform:translateY(8px)}
+    to{opacity:1;transform:translateY(0)}}
+  .tab-panel.tab-enter{will-change:transform,opacity}
+  /* press feedback: quicker in, gentle settle out */
+  button,.glass-btn,.pill-btn,.mood-entry,.view-all,.nav a,.ambient-btn,.avatar{
+    transition:transform .16s cubic-bezier(.22,1,.36,1),background .2s ease,
+      color .16s ease,box-shadow .2s ease,border-color .2s ease,opacity .16s ease}
+  button:not(:disabled):active,.glass-btn:active,.pill-btn:active,.nav a:active,
+  .mood:active,.mood-card:active{transform:scale(.97)}
+  .track:active{transform:scale(.99)}
+  .ctl,.bar-btn,.np-btn{transition:transform .15s cubic-bezier(.22,1,.36,1),
+    color .16s ease,background .2s ease,box-shadow .2s ease}
+  .ctl:active,.bar-btn:active{transform:scale(.9)}
+  /* song rows keep their paint to themselves while scrolling */
+  .track{contain:layout style}
+  /* touch has no hover: don't repaint glows/lifts under a finger,
+     the press feedback above is the whole answer */
+  @media (hover:none){
+    button:not(:disabled):hover,.glass-btn:hover,.pill-btn:hover,
+    .mood-entry:hover,.view-all:hover,.nav a:hover,.avatar:hover,
+    .mood:hover,.mood-card:hover,.stat:hover,.track:hover,
+    .stations.glass:hover,.mood-room.glass:hover,.recent.glass:hover,
+    .wrap.glass:hover{transform:none}
+    .track:hover .play-dot{transform:none}
+    .track .heart:hover,.fav-link:hover{transform:none}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .tab-panel{animation:none!important}
+    .tab-panel.tab-enter{will-change:auto}
+  }
 </style>
 </head>
 <body>
@@ -2553,7 +2617,13 @@ function buildQueue(firstIdx, explicitPool){
   state.qpos=0;
 }
 
+var stationCacheSig=null;
 function renderMoods(){
+  /* stations only change with the mood, the queue source or the
+     library size — a song change alone never rebuilds them */
+  var sig=state.mood+"|"+state.queueSource+"|"+TRACKS.length+"|"+visibleTrackCount();
+  if(stationCacheSig===sig) return;
+  stationCacheSig=sig;
   $("moods").innerHTML = MOODS.map(function(m){
     var n=TRACKS.filter(function(t,i){return m.test(t)&&!isRemovedTrack(i)}).length;
     var on=m.id===state.mood&&state.queueSource==="mood";
@@ -3303,7 +3373,9 @@ function renderProgress(force){
   }
   if(force||dur!==lastDurText){ $("durTime").textContent=dur; lastDurText=dur; }
   var pct=state.duration?Math.min(100,state.position/state.duration*100):0;
-  if(force||Math.abs(pct-lastFillPct)>.01){
+  /* Home rests off-screen on other tabs: don't repaint its fill
+     ten times a second — it repaints the moment Home returns */
+  if((force||state.tab==="home")&&Math.abs(pct-lastFillPct)>.01){
     $("progressFill").style.width=pct+"%"; lastFillPct=pct;
   }
 }
@@ -3435,27 +3507,65 @@ setInterval(function(){
 
 /* ---------- tabs: Home · Moods · Playlist · Favorites · About ---------- */
 var TABS=["home","moods","recent","playlist","favorites","about"];
+/* panels and nav links are looked up once, then only the two that
+   actually change are touched — a tab switch is a display toggle
+   plus the panel's light glide, never a list rebuild (lists are
+   cached by signature and reused exactly as they were left) */
+var tabPanels={}, tabLinks={}, tabEnterTimer=null;
+Array.prototype.forEach.call(document.querySelectorAll(".tab-panel"),function(panel){
+  tabPanels[panel.getAttribute("data-panel")]=panel;
+});
+Array.prototype.forEach.call(document.querySelectorAll(".nav a[data-tab]"),function(link){
+  tabLinks[link.getAttribute("data-tab")]=link;
+});
+function warmTab(name){
+  /* start any pending list work on press, a beat before the click
+     lands, so the switch itself has nothing left to do */
+  if(name==="favorites") renderFavorites();
+  else if(name==="recent") renderRecent();
+}
 function showTab(name,opts){
   opts=opts||{};
   if(TABS.indexOf(name)===-1) name="home";
   var changed=name!==state.tab;
+  var prev=state.tab;
   state.tab=name;
-  Array.prototype.forEach.call(document.querySelectorAll(".tab-panel"),function(panel){
-    panel.hidden = panel.getAttribute("data-panel")!==name;
-  });
-  Array.prototype.forEach.call(document.querySelectorAll(".nav a[data-tab]"),function(link){
-    var on=link.getAttribute("data-tab")===name;
-    link.classList.toggle("active",on);
-    link.setAttribute("aria-selected",on?"true":"false");
-  });
+  if(changed||opts.force){
+    if(tabPanels[prev]&&prev!==name) tabPanels[prev].hidden=true;
+    var panel=tabPanels[name];
+    if(panel){
+      panel.hidden=false;
+      panel.classList.add("tab-enter");
+      clearTimeout(tabEnterTimer);
+      tabEnterTimer=setTimeout(function(){ panel.classList.remove("tab-enter"); },400);
+    }
+    if(tabLinks[prev]&&prev!==name){
+      tabLinks[prev].classList.remove("active");
+      tabLinks[prev].setAttribute("aria-selected","false");
+    }
+    if(tabLinks[name]){
+      tabLinks[name].classList.add("active");
+      tabLinks[name].setAttribute("aria-selected","true");
+    }
+  }
   if(name==="favorites") renderFavorites();
   if(name==="recent") renderRecent();
-  if(changed && opts.scroll!==false) window.scrollTo(0,0);
+  if(name==="home") renderProgress(true);
+  if(changed && opts.scroll!==false){
+    /* instant jump to the top — the page's smooth-scroll behaviour
+       would otherwise glide the whole old tab away under the new one */
+    try{ window.scrollTo({top:0,left:0,behavior:"instant"}); }
+    catch(e){ window.scrollTo(0,0); }
+  }
   if(opts.updateHash!==false && window.location.hash!=="#"+name){
     try{ history.pushState(null,"","#"+name); }
     catch(e){ window.location.hash=name; }
   }
 }
+document.addEventListener("pointerdown",function(e){
+  var el=e.target&&e.target.closest?e.target.closest("[data-tab],[data-tab-link]"):null;
+  if(el) warmTab(el.getAttribute("data-tab")||el.getAttribute("data-tab-link"));
+},{passive:true});
 Array.prototype.forEach.call(document.querySelectorAll(".nav a[data-tab]"),function(link){
   link.addEventListener("click",function(e){ e.preventDefault(); showTab(link.getAttribute("data-tab")); });
 });
@@ -3464,7 +3574,7 @@ document.addEventListener("click",function(e){
   if(link){ e.preventDefault(); showTab(link.getAttribute("data-tab-link"));
     var scrollTarget=link.getAttribute("data-scroll-target");
     if(scrollTarget){ var targetEl=document.getElementById(scrollTarget);
-      if(targetEl) setTimeout(function(){ targetEl.scrollIntoView({behavior:"smooth",block:"start"}); },60); } }
+      if(targetEl) requestAnimationFrame(function(){ targetEl.scrollIntoView({behavior:"smooth",block:"start"}); }); } }
 });
 var navEl=document.querySelector(".nav");
 if(navEl) navEl.addEventListener("keydown",function(e){
@@ -3497,8 +3607,9 @@ function toast(msg){
   toastTimer=setTimeout(function(){ el.classList.remove("show"); },2200);
 }
 function isFavorite(idx){ return state.favorites.indexOf(idx)>-1; }
-function syncHeartButtons(){
-  Array.prototype.forEach.call(document.querySelectorAll("[data-fav]"),function(btn){
+function syncHeartButtons(onlyIdx){
+  var sel=onlyIdx===undefined?"[data-fav]":'[data-fav="'+onlyIdx+'"]';
+  Array.prototype.forEach.call(document.querySelectorAll(sel),function(btn){
     var idx=parseInt(btn.getAttribute("data-fav"),10), on=isFavorite(idx);
     btn.classList.toggle("faved",on);
     btn.setAttribute("aria-pressed",on?"true":"false");
@@ -3542,8 +3653,10 @@ function toggleFavorite(idx){
       state.queuePool=state.favorites.length?state.favorites.slice():[state.current];
   }
   updateFavUI();
-  renderFavorites();
-  syncHeartButtons();
+  /* the Favorites list only rebuilds while it is on screen; off
+     screen it is marked stale and rebuilt once, on arrival */
+  if(state.tab==="favorites") renderFavorites(); else listCache.favorites=null;
+  syncHeartButtons(idx);
   if(window.__vortexPersist) window.__vortexPersist.saveFavorites(state.favorites.slice());
   toast(added?"Added to Favorites \u2661":"Removed from Favorites");
 }
@@ -3594,6 +3707,79 @@ function bindTrackRows(container,fromFavorites){
     });
   });
 }
+/* ---------- chunked lists: first 5 songs, then "Show all" ----------
+   Rendering 225 rows at once is what made scrolling and tab
+   switches heavy on weaker devices, so every song list starts
+   with five rows and expands only when asked. Search results
+   follow the same rule, and a new search starts back at five.
+   Rendered lists are cached by signature, so switching tabs (or
+   any repeat render with nothing changed) reuses the DOM that is
+   already there instead of rebuilding it. */
+var LIST_CHUNK=5;
+var listExpanded={playlist:false,favorites:false,recent:false,mood:false};
+var listCache={};
+var listQuery={playlist:null,favorites:null};
+function listSignature(rows,extra){
+  return rows.join(",")+"|"+state.current+"|"+state.favorites.join(",")
+    +"|"+TRACKS.length+"|"+(extra||"");
+}
+function chunkedRows(key,rows){
+  var visible=listExpanded[key]?rows:rows.slice(0,LIST_CHUNK);
+  var html=visible.map(trackRow).join("");
+  if(!listExpanded[key]&&rows.length>LIST_CHUNK)
+    html+='<button class="pill-btn show-all-btn" type="button" data-show-all="'
+      +key+'" aria-expanded="false">Show all '+rows.length+' songs</button>';
+  return html;
+}
+function listCacheHit(key,sig){
+  if(listCache[key]===sig) return true;
+  /* a song change alone never rebuilds a list: if everything but
+     the current-song marker matches the cached signature, the
+     rows already on screen are right — just move the highlight */
+  var cached=listCache[key];
+  if(typeof cached!=="string") return false;
+  function stripCurrent(s){
+    var a=s.indexOf("|"); if(a===-1) return s;
+    var b=s.indexOf("|",a+1); if(b===-1) return s;
+    return s.slice(0,a)+"|*"+s.slice(b);
+  }
+  if(stripCurrent(cached)!==stripCurrent(sig)) return false;
+  listCache[key]=sig;
+  markCurrentRow();
+  return true;
+}
+function bindShowAll(container,key,rerender,rows,bindSlice,commit){
+  var btn=container.querySelector('[data-show-all="'+key+'"]');
+  if(!btn) return;
+  btn.addEventListener("click",function(){
+    listExpanded[key]=true;
+    if(!rows||!bindSlice){ rerender(); return; }
+    /* expand in place: the five rows on screen stay put and the
+       rest arrive a slice per frame, so scrolling never stutters
+       and the page never jumps under the finger */
+    if(commit) commit();
+    var token=String(Date.now())+"-"+Math.random();
+    container.dataset.appendToken=token;
+    btn.remove();
+    var at=LIST_CHUNK, expected=container.querySelectorAll(".track").length;
+    (function step(){
+      if(container.dataset.appendToken!==token||!listExpanded[key]) return;
+      if(container.querySelectorAll(".track").length!==expected) return;
+      var slice=rows.slice(at,at+36);
+      if(!slice.length){
+        if(window.__vortexDecorateAdded) window.__vortexDecorateAdded();
+        return;
+      }
+      var holder=document.createElement("div");
+      holder.innerHTML=slice.map(trackRow).join("");
+      bindSlice(holder);
+      while(holder.firstChild) container.appendChild(holder.firstChild);
+      at+=slice.length; expected+=slice.length;
+      if(window.__vortexDecorateAdded) window.__vortexDecorateAdded();
+      if(at<rows.length) requestAnimationFrame(step);
+    })();
+  });
+}
 function updateRestoreBtn(){
   var btn=$("restoreRemovedBtn"); if(!btn) return;
   var n=removedTracks.length;
@@ -3603,6 +3789,7 @@ function updateRestoreBtn(){
 }
 function renderList(){
   var q=($("search").value||"").toLowerCase().trim();
+  if(listQuery.playlist!==q){ listQuery.playlist=q; listExpanded.playlist=false; }
   var rows=[], total=visibleTrackCount();
   TRACKS.forEach(function(t,i){
     if(isRemovedTrack(i)) return;
@@ -3614,16 +3801,27 @@ function renderList(){
   updateRestoreBtn();
   var list=$("tracklist");
   if(!rows.length){
+    listCache.playlist=null;
     list.innerHTML='<p class="empty">No song matches that search in the playlist. Try another name.</p>';
     return;
   }
-  list.innerHTML=rows.map(trackRow).join("");
+  var sig=listSignature(rows,q+"|"+listExpanded.playlist);
+  if(listCacheHit("playlist",sig)) return;
+  listCache.playlist=sig;
+  list.dataset.appendToken="";
+  list.innerHTML=chunkedRows("playlist",rows);
   bindTrackRows(list,false);
+  bindShowAll(list,"playlist",renderList,rows,function(holder){
+    bindTrackRows(holder,false);
+  },function(){
+    listCache.playlist=listSignature(rows,q+"|true");
+  });
   if(window.__vortexDecorateAdded) window.__vortexDecorateAdded();
 }
 function renderFavorites(){
   var list=$("favTracklist"); if(!list) return;
   if(!state.favorites.length){
+    listCache.favorites=null;
     list.innerHTML='<div class="empty-state">'
       +'<div class="empty-heart"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.6-9.3-9C1.2 7.9 3.2 4.5 6.6 4.5c2 0 3.6 1.1 5.4 3 1.8-1.9 3.4-3 5.4-3 3.4 0 5.4 3.4 3.9 6.5C19 15.4 12 20 12 20Z"/></svg></div>'
       +"<h3>No favorites yet</h3>"
@@ -3634,15 +3832,26 @@ function renderFavorites(){
   }
   var input=$("favSearch");
   var q=input?(input.value||"").toLowerCase().trim():"";
+  if(listQuery.favorites!==q){ listQuery.favorites=q; listExpanded.favorites=false; }
   var rows=state.favorites.filter(function(i){
     return !q||(TRACKS[i][0]+" "+TRACKS[i][1]).toLowerCase().indexOf(q)>-1;
   });
   if(!rows.length){
+    listCache.favorites=null;
     list.innerHTML='<p class="empty">No favorite matches that search. Try another name.</p>';
     return;
   }
-  list.innerHTML=rows.map(trackRow).join("");
+  var sig=listSignature(rows,q+"|"+listExpanded.favorites);
+  if(listCacheHit("favorites",sig)) return;
+  listCache.favorites=sig;
+  list.dataset.appendToken="";
+  list.innerHTML=chunkedRows("favorites",rows);
   bindTrackRows(list,true);
+  bindShowAll(list,"favorites",renderFavorites,rows,function(holder){
+    bindTrackRows(holder,true);
+  },function(){
+    listCache.favorites=listSignature(rows,q+"|true");
+  });
 }
 /* ---------- recently played: newest first, up to 50 songs ----------
    A song is recorded when it actually starts playing (see the
@@ -3652,12 +3861,28 @@ function renderFavorites(){
 var RECENT_LIMIT=50;
 function recordRecent(idx){
   if(idx===undefined||idx===null||idx<0||!TRACKS[idx]) return;
-  if(state.recent[0]===idx){ renderRecent(); return; }
+  if(state.recent[0]===idx){
+    if(state.tab==="recent") renderRecent(); else listCache.recent=null;
+    return;
+  }
   state.recent=state.recent.filter(function(i){return i!==idx});
   state.recent.unshift(idx);
   if(state.recent.length>RECENT_LIMIT) state.recent.length=RECENT_LIMIT;
-  renderRecent();
+  /* no list work while a song is starting on another tab */
+  if(state.tab==="recent") renderRecent(); else listCache.recent=null;
   if(window.__vortexPersist) window.__vortexPersist.saveRecent(state.recent.slice());
+}
+function bindRecentRows(container){
+  Array.prototype.forEach.call(container.querySelectorAll("[data-play]"),function(el){
+    el.addEventListener("click",function(){
+      playFromRecent(parseInt(el.getAttribute("data-play"),10));
+    });
+  });
+  Array.prototype.forEach.call(container.querySelectorAll("[data-fav]"),function(el){
+    el.addEventListener("click",function(){
+      toggleFavorite(parseInt(el.getAttribute("data-fav"),10));
+    });
+  });
 }
 function renderRecent(){
   var list=$("recentTracklist"); if(!list) return;
@@ -3668,6 +3893,7 @@ function renderRecent(){
   if(play) play.disabled=n===0;
   if(clear) clear.disabled=n===0;
   if(!n){
+    listCache.recent=null;
     list.innerHTML='<div class="empty-state">'
       +'<div class="empty-heart"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></div>'
       +"<h3>Nothing played yet</h3>"
@@ -3676,16 +3902,15 @@ function renderRecent(){
       +"</div>";
     return;
   }
-  list.innerHTML=state.recent.map(trackRow).join("");
-  Array.prototype.forEach.call(list.querySelectorAll("[data-play]"),function(el){
-    el.addEventListener("click",function(){
-      playFromRecent(parseInt(el.getAttribute("data-play"),10));
-    });
-  });
-  Array.prototype.forEach.call(list.querySelectorAll("[data-fav]"),function(el){
-    el.addEventListener("click",function(){
-      toggleFavorite(parseInt(el.getAttribute("data-fav"),10));
-    });
+  var sig=listSignature(state.recent,""+listExpanded.recent);
+  if(listCacheHit("recent",sig)) return;
+  listCache.recent=sig;
+  list.dataset.appendToken="";
+  list.innerHTML=chunkedRows("recent",state.recent);
+  bindRecentRows(list);
+  var recentRows=state.recent.slice();
+  bindShowAll(list,"recent",renderRecent,recentRows,bindRecentRows,function(){
+    listCache.recent=listSignature(recentRows,"true");
   });
 }
 function playFromRecent(idx){
@@ -3718,9 +3943,13 @@ if(playRecentBtn) playRecentBtn.addEventListener("click",playRecent);
 if(clearRecentBtn) clearRecentBtn.addEventListener("click",clearRecent);
 
 function markCurrentRow(){
-  Array.prototype.forEach.call(document.querySelectorAll(".track"),function(row){
-    row.classList.toggle("current",parseInt(row.getAttribute("data-idx"),10)===state.current);
+  Array.prototype.forEach.call(document.querySelectorAll(".track.current"),function(row){
+    if(parseInt(row.getAttribute("data-idx"),10)!==state.current)
+      row.classList.remove("current");
   });
+  Array.prototype.forEach.call(
+    document.querySelectorAll('.track[data-idx="'+state.current+'"]'),
+    function(row){ row.classList.add("current"); });
 }
 function playFromList(idx,fromFavorites,nightMoodId){
   if(nightMoodId){
@@ -3739,12 +3968,17 @@ function playFromList(idx,fromFavorites,nightMoodId){
   renderMoods(); renderList(); renderFavorites(); renderNightMoods();
   showTab("home");
 }
+var searchTimer=null,favSearchTimer=null;
 $("search").addEventListener("input",function(){
   var navInput=$("navSearchInput");
   if(navInput&&navInput.value!==$("search").value) navInput.value=$("search").value;
-  renderList();
+  clearTimeout(searchTimer);
+  searchTimer=setTimeout(renderList,100);
 });
-$("favSearch").addEventListener("input",renderFavorites);
+$("favSearch").addEventListener("input",function(){
+  clearTimeout(favSearchTimer);
+  favSearchTimer=setTimeout(renderFavorites,100);
+});
 $("playFavorites").addEventListener("click",playFavorites);
 var restoreRemovedBtn=$("restoreRemovedBtn");
 if(restoreRemovedBtn) restoreRemovedBtn.addEventListener("click",function(){
@@ -3768,10 +4002,13 @@ var navFormEl=$("navSearch"), navInputEl=$("navSearchInput");
 if(navInputEl) navInputEl.addEventListener("input",function(){
   $("search").value=navInputEl.value;
   if(navInputEl.value&&state.tab!=="playlist") showTab("playlist");
-  renderList();
+  clearTimeout(searchTimer);
+  searchTimer=setTimeout(renderList,100);
 });
 if(navFormEl) navFormEl.addEventListener("submit",function(e){
   e.preventDefault();
+  clearTimeout(searchTimer);
+  renderList();
   showTab("playlist");
 });
 
@@ -3895,6 +4132,14 @@ function setAmbient(gradient){
 function renderNightMoods(){
   var grid=$("moodGrid"), detail=$("moodDetail");
   if(!grid||!detail) return;
+  var moodKey=state.nightMood||"";
+  if(listCache.moodId!==moodKey){ listCache.moodId=moodKey; listExpanded.mood=false; }
+  var selectedMood=nightMoodById(state.nightMood);
+  var moodSig=listSignature(selectedMood?nightMoodPool(selectedMood.id):[],
+    moodKey+"|"+listExpanded.mood+"|"+state.queueSource+"|"+state.queueMood
+    +"|"+NIGHT_MOODS.map(function(x){return nightMoodPool(x.id).length}).join(","));
+  if(listCacheHit("mood",moodSig)) return;
+  listCache.mood=moodSig;
   grid.innerHTML=NIGHT_MOODS.map(function(m){
     var n=nightMoodPool(m.id).length;
     var selected=m.id===state.nightMood;
@@ -3936,18 +4181,26 @@ function renderNightMoods(){
     +'<div class="mood-detail-list-head"><h4>'+esc(m.label)+' playlist</h4>'
     +'<span>'+pool.length+' songs · from your Liked Songs</span></div>'
     +'<div class="mood-tracks" id="moodTracks">'
-    +pool.map(trackRow).join("")
+    +chunkedRows("mood",pool)
     +'</div></div></div>';
   var tracksEl=$("moodTracks");
-  Array.prototype.forEach.call(tracksEl.querySelectorAll("[data-play]"),function(el){
-    el.addEventListener("click",function(){
-      playFromList(parseInt(el.getAttribute("data-play"),10),false,m.id);
+  var bindMoodRows=function(container){
+    Array.prototype.forEach.call(container.querySelectorAll("[data-play]"),function(el){
+      el.addEventListener("click",function(){
+        playFromList(parseInt(el.getAttribute("data-play"),10),false,m.id);
+      });
     });
-  });
-  Array.prototype.forEach.call(tracksEl.querySelectorAll("[data-fav]"),function(el){
-    el.addEventListener("click",function(){
-      toggleFavorite(parseInt(el.getAttribute("data-fav"),10));
+    Array.prototype.forEach.call(container.querySelectorAll("[data-fav]"),function(el){
+      el.addEventListener("click",function(){
+        toggleFavorite(parseInt(el.getAttribute("data-fav"),10));
+      });
     });
+  };
+  bindMoodRows(tracksEl);
+  bindShowAll(tracksEl,"mood",renderNightMoods,pool,bindMoodRows,function(){
+    listCache.mood=listSignature(pool,
+      moodKey+"|true|"+state.queueSource+"|"+state.queueMood
+      +"|"+NIGHT_MOODS.map(function(x){return nightMoodPool(x.id).length}).join(","));
   });
   $("moodPlay").addEventListener("click",function(){ playNightMood(m.id); });
 }
@@ -3999,6 +4252,7 @@ var LINES=[
 ];
 var lineIdx=0;
 setInterval(function(){
+  if(document.hidden) return; /* hold the line while hidden */
   var el=$("rotator"); if(!el) return; el.classList.add("fade");
   setTimeout(function(){lineIdx=(lineIdx+1)%LINES.length;el.textContent=LINES[lineIdx];el.classList.remove("fade")},620);
 },6000);
@@ -4015,7 +4269,7 @@ renderRecent();
 updateFavUI();
 updatePlayUI();
 selectNightMood("melancholy",false,true); /* the site opens in Melancholy, quietly */
-showTab(tabFromHash(),{updateHash:false,scroll:false});
+showTab(tabFromHash(),{updateHash:false,scroll:false,force:true});
 setTimeout(function(){document.body.classList.add("settled")},1500);
 
 </script>
@@ -4083,22 +4337,11 @@ setTimeout(function(){document.body.classList.add("settled")},1500);
     }
   }
 
-  /* gentle parallax: pointer drift + slow scroll drift on the ambient shapes */
-  if(!reduced){
-    var root=document.documentElement, ticking=false;
-    window.addEventListener("pointermove",function(e){
-      var x=(e.clientX/window.innerWidth-.5)*18, y=(e.clientY/window.innerHeight-.5)*14;
-      root.style.setProperty("--px",x.toFixed(1)+"px");
-      root.style.setProperty("--py",y.toFixed(1)+"px");
-    },{passive:true});
-    window.addEventListener("scroll",function(){
-      if(ticking) return; ticking=true;
-      requestAnimationFrame(function(){
-        root.style.setProperty("--sy",(-window.scrollY*0.045).toFixed(1)+"px");
-        ticking=false;
-      });
-    },{passive:true});
-  }
+  /* (a former pointer/scroll parallax wrote --px/--py/--sy custom
+     properties that no style rule reads; writing them on the root
+     forced a style recalculation on every pointer move and scroll
+     frame for zero visual effect, so it is gone — the ambient
+     layers themselves are untouched) */
 
   /* reveal sections as they arrive */
   if("IntersectionObserver" in window && !reduced){
@@ -4121,6 +4364,7 @@ setTimeout(function(){document.body.classList.add("settled")},1500);
     var PLAY_PATH='<path d="M8 5.3v13.4c0 .8.9 1.3 1.6.9l10-6.7c.6-.4.6-1.3 0-1.7l-10-6.7c-.7-.5-1.6 0-1.6.8Z"/>',
         PAUSE_PATH='<path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/>';
     function syncHero(){
+      if(document.hidden) return;
       var playing=playBtn.getAttribute("aria-label")==="Pause";
       var text=playing?"Pause the radio":"Start Listening";
       if(heroText && heroText.textContent!==text) heroText.textContent=text;
@@ -4150,11 +4394,17 @@ setTimeout(function(){document.body.classList.add("settled")},1500);
   var barTitle=document.getElementById("barTitle"), barArtist=document.getElementById("barArtist"),
       barPlay=document.getElementById("barPlay"), barPlayIcon=document.getElementById("barPlayIcon");
   function syncBar(){
+    if(document.hidden) return;
     var t=document.getElementById("nowTitle"), a=document.getElementById("nowArtist"),
         icon=document.getElementById("playIcon"),
         playBtn=document.getElementById("playBtn");
-    if(t&&barTitle){var clone=t.cloneNode(true),ex=clone.querySelector(".explicit");if(ex)ex.remove();
-      if(barTitle.textContent!==clone.textContent) barTitle.textContent=clone.textContent;}
+    if(t&&barTitle){var title="";
+      for(var i=0;i<t.childNodes.length;i++){
+        var node=t.childNodes[i];
+        if(node.nodeType===1&&node.classList.contains("explicit")) continue;
+        title+=node.textContent;
+      }
+      if(barTitle.textContent!==title) barTitle.textContent=title;}
     if(a&&barArtist&&barArtist.textContent!==a.textContent) barArtist.textContent=a.textContent;
     if(icon&&barPlayIcon&&barPlayIcon.innerHTML!==icon.innerHTML) barPlayIcon.innerHTML=icon.innerHTML;
     if(playBtn&&barPlay){
@@ -4385,6 +4635,7 @@ setTimeout(function(){document.body.classList.add("settled")},1500);
     rafId=null;
     if(phase!=="playing"&&phase!=="stopping") return;
     if(!visible||document.hidden) return; /* resumed by observers below */
+    if(lastTs&&ts-lastTs<33){ rafId=requestAnimationFrame(frame); return; } /* ~30fps cap */
     var dt=lastTs?Math.min(.05,(ts-lastTs)/1000):.016;
     lastTs=ts;
     if(phase==="playing"){
@@ -4406,6 +4657,7 @@ setTimeout(function(){document.body.classList.add("settled")},1500);
     rafId=requestAnimationFrame(frame);
   }
   function kick(){
+    if(document.hidden) return; /* resumed on visibilitychange below */
     if(reduced){ drawStill(true); return; }
     if(rafId===null&&(phase==="playing"||phase==="stopping")){
       lastTs=0; rafId=requestAnimationFrame(frame);
@@ -4487,7 +4739,10 @@ setTimeout(function(){document.body.classList.add("settled")},1500);
     },{threshold:.05}).observe(box);
   }
   document.addEventListener("visibilitychange",function(){
-    if(!document.hidden) kick();
+    if(document.hidden){
+      if(rafId!==null){ cancelAnimationFrame(rafId); rafId=null; }
+      lastTs=0; /* resume from the same frame, no time jump */
+    } else kick();
   });
 
   resize();
@@ -6048,8 +6303,9 @@ var MINI_CSS = `
   /* --mini-clear is measured from the real player height in JS
      (player + its bottom offset + breathing room), so scrolling
      content always clears the fixed mini-player on every tab */
-  body{padding-bottom:calc(var(--mini-clear,172px) + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
-    transition:padding-bottom .45s cubic-bezier(.22,1,.36,1)}
+  /* padding snaps (animating it relayouts the whole page on every
+     tab switch); the bar itself still glides on transform/opacity */
+  body{padding-bottom:calc(var(--mini-clear,172px) + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
   html{scroll-padding-bottom:calc(var(--mini-clear,172px) + 16px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
   .sleep-chip{bottom:calc(var(--mini-clear,172px) + 10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
   /* toasts (e.g. "Removed …") sit above the player, never on it */
@@ -6410,21 +6666,41 @@ function initMiniPlayer(opts) {
   let scrubbing = null;
   const paintRange = (range, pos, dur) => {
     const frac = dur > 0 ? Math.min(1, Math.max(0, pos / dur)) : 0;
-    if (scrubbing !== range)
-      range.value = String(Math.round(frac * 1000));
+    const next = String(Math.round(frac * 1000));
+    if (scrubbing !== range && range.value !== next)
+      range.value = next;
     const shown = scrubbing === range ? Number(range.value) / 1000 : frac;
-    range.style.setProperty("--p", `${shown * 100}%`);
+    const p = `${(shown * 100).toFixed(1)}%`;
+    if (range.style.getPropertyValue("--p") !== p)
+      range.style.setProperty("--p", p);
   };
+  let lastPaintKey = "";
   const paintProgress = () => {
+    if (document.hidden)
+      return;
     const { pos, dur } = times();
-    if (scrubbing !== barRange)
-      barPos.textContent = fmt(pos);
-    barDur.textContent = fmt(dur);
-    paintRange(barRange, pos, dur);
+    /* the mini-player rests hidden on Home: nothing to paint there
+       unless the expanded player is open */
+    const barVisible = !document.body.classList.contains("mini-off-home");
+    if (!barVisible && overlay.hidden)
+      return;
+    const key = `${Math.round(pos * 10)}|${Math.round(dur)}|${barVisible}|${overlay.hidden}|${scrubbing ? scrubbing.className : ""}`;
+    if (key === lastPaintKey)
+      return;
+    lastPaintKey = key;
+    const posText = fmt(pos), durText = fmt(dur);
+    if (barVisible) {
+      if (scrubbing !== barRange && barPos.textContent !== posText)
+        barPos.textContent = posText;
+      if (barDur.textContent !== durText)
+        barDur.textContent = durText;
+      paintRange(barRange, pos, dur);
+    }
     if (!overlay.hidden) {
-      if (scrubbing !== npRange)
-        npPos.textContent = fmt(pos);
-      npDur.textContent = fmt(dur);
+      if (scrubbing !== npRange && npPos.textContent !== posText)
+        npPos.textContent = posText;
+      if (npDur.textContent !== durText)
+        npDur.textContent = durText;
       paintRange(npRange, pos, dur);
     }
   };
@@ -6555,6 +6831,8 @@ function initMiniPlayer(opts) {
     });
   };
   setInterval(() => {
+    if (document.hidden)
+      return;
     const current = w.state?.current ?? -1;
     if (current !== shownIndex) {
       shownIndex = current;
@@ -6577,7 +6855,7 @@ function initMiniPlayer(opts) {
       ink.style.left = `${e.clientX - rect.left}px`;
       ink.style.top = `${e.clientY - rect.top}px`;
       host.appendChild(ink);
-      setTimeout(() => ink.remove(), 580);
+      setTimeout(() => ink.remove(), 480);
     });
   }
   for (const id of ["navSearchInput", "search", "favSearch"]) {
@@ -6686,6 +6964,23 @@ initMiniPlayer({
       input.scrollIntoView({block:"center"});
     },80);
   });
+})();
+</script>
+<script>
+/* Performance only: while the page/app is hidden, CSS animations
+   (stars, rain, motes) pause in place via body.page-hidden and
+   resume exactly where they left off. Canvas loops handle their
+   own visibility pausing; playback is untouched. */
+(function(){
+  function syncVisibility(){
+    document.body.classList.toggle("page-hidden",document.hidden);
+  }
+  document.addEventListener("visibilitychange",syncVisibility);
+  window.addEventListener("pagehide",function(){
+    document.body.classList.add("page-hidden");
+  });
+  window.addEventListener("pageshow",syncVisibility);
+  syncVisibility();
 })();
 </script>
 </body>
